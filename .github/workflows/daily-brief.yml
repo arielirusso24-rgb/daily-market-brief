@@ -8,11 +8,19 @@ name: Daily Market Brief
 #                 this repo, so it only matters on days the Mac was off. The
 #                 "already sent today?" step makes it skip when the brief has
 #                 already gone out, so there are never two emails in one day.
+#
+# No brief on days the US market is closed (weekends + NYSE holidays, see
+# market_calendar.py). To send anyway, run the workflow manually with "force".
 
 on:
   schedule:
     - cron: '5 15 * * 1-5'  # fallback only, Mon-Fri (no weekend briefs): 10:05 AM EST / 11:05 AM EDT, usually delayed by GitHub
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Send even if the market is closed today (weekend/holiday)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,24 +54,36 @@ jobs:
       if: steps.dedupe.outputs.skip != 'true'
       uses: actions/checkout@v3
 
-    - name: Set up Python
+    - name: Market open today?
+      id: market
       if: steps.dedupe.outputs.skip != 'true'
+      env:
+        FORCE: ${{ inputs.force }}
+      run: |
+        if [ "$FORCE" = "true" ]; then
+          echo "Forced run - sending regardless of the market calendar."
+          exit 0
+        fi
+        python3 market_calendar.py | tee -a "$GITHUB_OUTPUT"
+
+    - name: Set up Python
+      if: steps.dedupe.outputs.skip != 'true' && steps.market.outputs.closed != 'true'
       uses: actions/setup-python@v4
       with:
         python-version: '3.11'
 
     - name: Clear pip cache
-      if: steps.dedupe.outputs.skip != 'true'
+      if: steps.dedupe.outputs.skip != 'true' && steps.market.outputs.closed != 'true'
       run: pip cache purge || true
 
     - name: Install dependencies
-      if: steps.dedupe.outputs.skip != 'true'
+      if: steps.dedupe.outputs.skip != 'true' && steps.market.outputs.closed != 'true'
       run: |
         python -m pip install --upgrade pip
         pip install --no-cache-dir -r requirements.txt
 
     - name: Run market brief
-      if: steps.dedupe.outputs.skip != 'true'
+      if: steps.dedupe.outputs.skip != 'true' && steps.market.outputs.closed != 'true'
       env:
         ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
